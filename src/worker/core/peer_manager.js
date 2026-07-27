@@ -264,13 +264,18 @@ export class PeerManager {
 
   onRouteSessionAck(groupKey, peerId, theirSessionId, weAreInitiator) {
     const s = this._getSession(groupKey, peerId, true);
-    if (s.dstSessionId !== theirSessionId) {
+    // Normalise to string: protobufjs may return a Long object for uint64 fields,
+    // and comparing Longs by reference (!==) would always differ, causing the
+    // session state (peerInfoVerMap, connBitmapVerMap, ...) to be reset on every
+    // ack even when the peer's session id has not actually changed.
+    const sessionIdStr = String(theirSessionId);
+    if (s.dstSessionId !== sessionIdStr) {
       s.peerInfoVerMap.clear();
       s.connBitmapVerMap.clear();
       s.foreignNetVer = 0;
       s.lastConnBitmapSig = null;
     }
-    s.dstSessionId = theirSessionId;
+    s.dstSessionId = sessionIdStr;
     if (typeof weAreInitiator === 'boolean') {
       s.weAreInitiator = weAreInitiator;
     }
