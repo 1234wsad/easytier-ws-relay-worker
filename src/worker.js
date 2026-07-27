@@ -13,7 +13,7 @@ export default {
       return new Response('ok', { status: 200 });
     }
 
-    const wsPath = '/' + env.WS_PATH || '/ws';
+    const wsPath = '/' + (env.WS_PATH || 'ws');
     if (pathname === wsPath || pathname === wsPath + '/') {
       if (request.headers.get('Upgrade') !== 'websocket') {
         return new Response('Expected WebSocket upgrade', { status: 400 });

@@ -21,7 +21,7 @@ export class RelayRoom {
 
   async fetch(request) {
     const url = new URL(request.url);
-    const wsPath = '/' + this.env.WS_PATH || '/ws';
+    const wsPath = '/' + (this.env.WS_PATH || 'ws');
     if (url.pathname !== wsPath) {
       return new Response('Not found', { status: 404 });
     }
@@ -50,7 +50,9 @@ export class RelayRoom {
       } else if (message instanceof Uint8Array) {
         buffer = Buffer.from(message);
       } else if (ArrayBuffer.isView(message) && message.buffer) {
-        buffer = Buffer.from(message.buffer);
+        // Handle DataView / other TypedArrays that are views into a larger buffer.
+        // Must respect byteOffset and byteLength to avoid reading unrelated bytes.
+        buffer = Buffer.from(message.buffer, message.byteOffset, message.byteLength);
       } else {
         console.warn('[ws] unsupported message type', typeof message);
         return;
@@ -73,33 +75,30 @@ export class RelayRoom {
           handlePing(ws, header, payload);
           break;
         case PacketType.RpcReq:
-          if (header.toPeerId !== PacketType.Invalid && header.toPeerId !== undefined && header.toPeerId !== null && header.toPeerId !== 0 && header.toPeerId !== PacketType.Invalid && header.toPeerId !== undefined && header.toPeerId !== null && header.toPeerId !== 0 && header.toPeerId !== PacketType.Invalid) {
-            // fallthrough handled below; guard keeps eslint quiet
-          }
-          if (header.toPeerId === PacketType.Invalid /* never true */) {
-            // no-op
-          }
-          if (header.toPeerId === undefined || header.toPeerId === null) {
+          // RpcReq addressed to the server (undefined/null/MY_PEER_ID) is handled locally;
+          // anything else is forwarded to the target peer.
+          if (header.toPeerId === undefined || header.toPeerId === null || header.toPeerId === MY_PEER_ID) {
             handleRpcReq(ws, header, payload, this.types);
-            break;
+          } else {
+            handleForwarding(ws, header, buffer, this.types);
           }
-          if (header.toPeerId === MY_PEER_ID) {
-            handleRpcReq(ws, header, payload, this.types);
-            break;
-          }
-          handleForwarding(ws, header, buffer, this.types);
           break;
         case PacketType.RpcResp:
           if (header.toPeerId === undefined || header.toPeerId === null || header.toPeerId === MY_PEER_ID) {
             handleRpcResp(ws, header, payload, this.types);
             break;
           }
+          // RpcResp addressed to another peer -> forward (no implicit fallthrough)
+          console.log(`[ws] -> forward RpcResp to=${header.toPeerId} len=${payload.length}`);
+          handleForwarding(ws, header, buffer, this.types);
+          break;
         case PacketType.Data:
         default:
           if (header.packetType !== PacketType.Data) {
             console.log(`[ws] -> forward type=${header.packetType} len=${payload.length}`);
           }
           handleForwarding(ws, header, buffer, this.types);
+          break;
       }
     } catch (e) {
       console.error('relay_room message handling error:', e);

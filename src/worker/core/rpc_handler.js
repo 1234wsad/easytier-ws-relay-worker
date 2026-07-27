@@ -2,7 +2,6 @@ import { MY_PEER_ID, PacketType } from './constants.js';
 import { createHeader } from './packet.js';
 import { getPeerManager } from './peer_manager.js';
 import { wrapPacket, randomU64String, sha256 } from './crypto.js';
-import { gzipMaybe, gunzipMaybe, isCompressionAvailable } from './compress.js';
 
 const peerCenterStateByGroup = new Map();
 const PEER_CENTER_TTL_MS = Number(process.env.EASYTIER_PEER_CENTER_TTL_MS || 180_000);
@@ -88,17 +87,13 @@ function sendRpcResponse(ws, toPeerId, reqRpcPacket, types, responseBodyBytes) {
     console.error(`sendRpcResponse aborted: socket not open (readyState=${ws ? ws.readyState : 'nil'}) toPeer=${toPeerId}`);
     return;
   }
-  const compressEnabled = process.env.EASYTIER_COMPRESS_RPC !== '0';
+  // The protocol defines CompressionAlgoPb { None=1; Zstd=2 }.
+  // We do not have a Zstd implementation available in the Workers runtime, so we
+  // never compress outgoing responses. Sending gzip while claiming algo=2 (Zstd)
+  // would cause the peer to fail decompression. Always advertise algo=None (1)
+  // and tell the peer to also use None (acceptedAlgo=1).
   let responseBody = responseBodyBytes;
   let compressionInfo = { algo: 1, acceptedAlgo: 1 };
-  if (compressEnabled && responseBodyBytes && responseBodyBytes.length > 256 && isCompressionAvailable()) {
-    try {
-      responseBody = gzipMaybe(responseBodyBytes);
-      compressionInfo = { algo: 2, acceptedAlgo: 1 };
-    } catch (e) {
-      console.warn(`Compress rpc response failed: ${e.message}`);
-    }
-  }
 
   const rpcResponsePayload = {
     response: responseBody,
@@ -132,14 +127,11 @@ function sendRpcResponse(ws, toPeerId, reqRpcPacket, types, responseBodyBytes) {
 export function handleRpcReq(ws, header, payload, types) {
   try {
     const rpcPacket = types.RpcPacket.decode(payload);
-    if (rpcPacket.compressionInfo && rpcPacket.compressionInfo.algo > 1 && isCompressionAvailable()) {
-      try {
-        rpcPacket.body = gunzipMaybe(rpcPacket.body);
-        rpcPacket.compressionInfo.algo = 1;
-      } catch (e) {
-        console.error(`RpcPacket decompress failed from ${header.fromPeerId}: ${e.message}`);
-        return;
-      }
+    if (rpcPacket.compressionInfo && rpcPacket.compressionInfo.algo > 1) {
+      // Protocol uses Zstd (algo=2) for compression, but we have no Zstd decoder.
+      // Do not attempt gzip (would corrupt the body). Just drop the request.
+      console.warn(`RpcReq from ${header.fromPeerId} uses unsupported compression algo=${rpcPacket.compressionInfo.algo}, dropping`);
+      return;
     }
     const descriptor = rpcPacket.descriptor;
 
@@ -230,14 +222,10 @@ export function handleRpcResp(ws, header, payload, types) {
   try {
     console.log(`RpcResp <- from=${header.fromPeerId} to=${header.toPeerId} len=${payload.length}`);
     const rpcPacket = types.RpcPacket.decode(payload);
-    if (rpcPacket.compressionInfo && rpcPacket.compressionInfo.algo > 1 && isCompressionAvailable()) {
-      try {
-        rpcPacket.body = gunzipMaybe(rpcPacket.body);
-        rpcPacket.compressionInfo.algo = 1;
-      } catch (e) {
-        console.error(`RpcResp decompress failed from ${header.fromPeerId}: ${e.message}`);
-        return;
-      }
+    if (rpcPacket.compressionInfo && rpcPacket.compressionInfo.algo > 1) {
+      // Protocol uses Zstd (algo=2); we have no Zstd decoder. Drop silently.
+      console.warn(`RpcResp from ${header.fromPeerId} uses unsupported compression algo=${rpcPacket.compressionInfo.algo}, dropping`);
+      return;
     }
 
     const descriptor = rpcPacket.descriptor || {};

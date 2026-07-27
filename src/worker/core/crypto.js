@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { PacketType } from './constants.js';
 
 const U64_MASK = (1n << 64n) - 1n;
 
@@ -196,7 +197,7 @@ export function wrapPacket(createHeader, fromPeerId, toPeerId, packetType, paylo
   let body = Buffer.isBuffer(payload) ? payload : Buffer.from(payload);
   let flags = 0;
 
-  if (encryptionEnabled && !disableEncrypt && packetType !== 2) {
+  if (encryptionEnabled && !disableEncrypt && packetType !== PacketType.HandShake) {
     const algo = ws.crypto.algorithm || 'aes-gcm';
     if (algo === 'aes-gcm') {
       body = encryptAesGcm(body, ws.crypto.key128);

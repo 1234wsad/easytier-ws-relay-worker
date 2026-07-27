@@ -122,5 +122,7 @@ export function handleForwarding(sourceWs, header, fullMessage, types) {
       }
     }
   } else {
+    // Target peer not connected or not in the same group; silently drop.
+    console.log(`[forward] target ${targetPeerId} not available (group=${sourceWs && sourceWs.groupKey})`);
   }
 }
